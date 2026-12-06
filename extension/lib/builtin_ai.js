@@ -114,4 +114,42 @@ export class BuiltInAI {
       }
     }
   }
+
+  /**
+   * 1-Click Local Prompt Enhancer: uses Chrome Built-in LanguageModel (Gemini Nano)
+   * when available, with a deterministic structured-prompt fallback.
+   */
+  static async enhancePrompt(rawPrompt, directives = '') {
+    const cleanRaw = String(rawPrompt || '').trim();
+    if (!cleanRaw) return '';
+
+    const status = await this.getStatus();
+    if (status.supported && status.promptApi !== 'unavailable' && status.promptApi !== 'no') {
+      let session = null;
+      try {
+        session = await self.LanguageModel.create({
+          systemPrompt: 'You are a concise prompt engineer. Rewrite the user draft into a clear, structured, high-signal prompt. Preserve all technical constraints. Output only the improved prompt.',
+        });
+        const contextBlock = directives ? `\n\nActive Project Directives:\n${directives}` : '';
+        const enhanced = await session.prompt(`Draft:\n${cleanRaw}${contextBlock}`);
+        if (enhanced && String(enhanced).trim()) {
+          return String(enhanced).trim();
+        }
+      } catch (_) {
+        // Fall through to deterministic fallback
+      } finally {
+        if (session && typeof session.destroy === 'function') {
+          try { session.destroy(); } catch (_) {}
+        }
+      }
+    }
+
+    const parts = [];
+    if (directives && directives.trim()) {
+      parts.push(`### Context & Directives\n${directives.trim()}`);
+    }
+    parts.push(`### Task\n${cleanRaw}`);
+    parts.push(`### Output Requirements\n- Be concise, accurate, and actionable.\n- Highlight edge cases or assumptions.`);
+    return parts.join('\n\n');
+  }
 }

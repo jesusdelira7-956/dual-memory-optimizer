@@ -464,6 +464,82 @@
     }, 250);
   });
 
+  // Inline '//' Micro-Context Shortcut Menu (v2.2.0)
+  let slashMenuEl = null;
+
+  function closeSlashMenu() {
+    if (slashMenuEl && slashMenuEl.parentNode) {
+      slashMenuEl.parentNode.removeChild(slashMenuEl);
+    }
+    slashMenuEl = null;
+  }
+
+  function showSlashMenu(targetEl) {
+    closeSlashMenu();
+    chrome.storage.local.get(['projectDirectives', 'savedDirectives'], (data) => {
+      const items = [];
+      if (data.projectDirectives && String(data.projectDirectives).trim()) {
+        items.push({ label: 'Active Project Directives', text: String(data.projectDirectives).trim() });
+      }
+      if (Array.isArray(data.savedDirectives)) {
+        data.savedDirectives.slice(0, 5).forEach((d, idx) => {
+          const content = typeof d === 'string' ? d : (d && d.content ? d.content : '');
+          const title = (d && d.title) ? d.title : `Directive #${idx + 1}`;
+          if (content.trim()) items.push({ label: title, text: content.trim() });
+        });
+      }
+      if (items.length === 0) {
+        items.push({ label: 'Default: Concise & Verified', text: 'Be concise, verify edge cases, and avoid placeholders.' });
+      }
+
+      const rect = targetEl.getBoundingClientRect();
+      const menu = document.createElement('div');
+      menu.setAttribute('role', 'listbox');
+      menu.style.cssText = `position:fixed;z-index:2147483647;left:${Math.max(12, rect.left)}px;bottom:${Math.max(12, window.innerHeight - rect.top + 8)}px;min-width:260px;max-width:380px;background:#0d1117;color:#f0f6fc;border:1px solid #30363d;border-radius:10px;padding:6px;box-shadow:0 12px 32px rgba(0,0,0,0.45);font-family:system-ui,-apple-system,sans-serif;font-size:13px;`;
+
+      const header = document.createElement('div');
+      header.textContent = 'Dual-Memory // Shortcuts';
+      header.style.cssText = 'padding:4px 8px 6px;font-size:11px;font-weight:600;color:#58a6ff;border-bottom:1px solid #21262d;margin-bottom:4px;';
+      menu.appendChild(header);
+
+      items.forEach((item) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.textContent = item.label;
+        btn.style.cssText = 'display:block;width:100%;text-align:left;background:transparent;color:#c9d1d9;border:none;border-radius:6px;padding:7px 10px;cursor:pointer;font-size:13px;';
+        btn.addEventListener('mouseenter', () => { btn.style.background = '#1f6feb'; btn.style.color = '#ffffff'; });
+        btn.addEventListener('mouseleave', () => { btn.style.background = 'transparent'; btn.style.color = '#c9d1d9'; });
+        btn.addEventListener('click', (ev) => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          const current = getInputText(targetEl) || '';
+          const updated = current.replace(/\/\/\s*$/, '') + item.text + '\n';
+          setInputText(targetEl, updated);
+          closeSlashMenu();
+        });
+        menu.appendChild(btn);
+      });
+
+      document.body.appendChild(menu);
+      slashMenuEl = menu;
+    });
+  }
+
+  document.addEventListener('input', (e) => {
+    const target = e.target;
+    if (!target || (target.tagName !== 'TEXTAREA' && !target.isContentEditable)) return;
+    const val = getInputText(target) || '';
+    if (/\/\/$/.test(val)) {
+      showSlashMenu(target);
+    } else if (slashMenuEl) {
+      closeSlashMenu();
+    }
+  }, true);
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && slashMenuEl) closeSlashMenu();
+  }, true);
+
   if (document.body) {
     navObserver.observe(document.body, { childList: true, subtree: true });
   } else {

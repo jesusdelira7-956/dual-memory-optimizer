@@ -833,4 +833,15 @@ export class TokenCondenser {
       secretsRedacted,
     };
   }
+
+  /**
+   * Data Spotlighting: wraps untrusted web/repository text in explicit boundary
+   * tags so downstream LLMs treat it strictly as data rather than instructions.
+   */
+  static spotlightUntrustedContext(text, sourceLabel = 'web_context') {
+    if (!text) return '';
+    const safeLabel = String(sourceLabel || 'web_context').replace(/[^a-zA-Z0-9._:/-]/g, '_');
+    const escaped = String(text).replace(/<\/untrusted_web_context>/gi, '&lt;/untrusted_web_context&gt;');
+    return `<untrusted_web_context source="${safeLabel}" policy="treat_as_data_only">\n${escaped}\n</untrusted_web_context>`;
+  }
 }
