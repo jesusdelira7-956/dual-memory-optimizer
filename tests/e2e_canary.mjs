@@ -15,8 +15,14 @@ async function main() {
   const fixtureHtml = `<!doctype html>
   <html><head><title>Chat Fixture</title></head>
   <body>
-    <div id="prompt-textarea" contenteditable="true" role="textbox" style="width:400px;height:80px;">
-      class Example {\n  // verbose comment to optimize\n  run(x) {\n    return x + 1;\n  }\n}\n${' '.repeat(40)}
+    <div id="prompt-textarea" contenteditable="true" role="textbox" style="width:400px;height:80px;white-space:pre-wrap;">
+class ExampleService {
+  // verbose comment to optimize in canary fixture test
+  computeMetrics(inputValue, multiplier) {
+    // another verbose comment explaining the calculation
+    return inputValue * multiplier + 42;
+  }
+}
     </div>
     <div class="ProseMirror" contenteditable="true" style="width:400px;height:60px;"></div>
     <div class="ql-editor" contenteditable="true" style="width:400px;height:60px;"></div>
