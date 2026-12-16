@@ -366,33 +366,35 @@
   }
 
   // Handle Side Panel -> Content Script commands without needing `scripting` permission
-  chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
-    if (!message || !message.type) return;
+  if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.onMessage) {
+    chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+      if (!message || !message.type) return;
 
-    if (message.type === 'INJECT_PROMPT') {
-      const target = findBestChatInput();
-      if (!target) {
-        sendResponse({ success: false, error: 'No visible AI chat box found. Click inside the prompt input first.' });
+      if (message.type === 'INJECT_PROMPT') {
+        const target = findBestChatInput();
+        if (!target) {
+          sendResponse({ success: false, error: 'No visible AI chat box found. Click inside the prompt input first.' });
+          return;
+        }
+        const previous = getInputText(target);
+        setInputText(target, message.text || '');
+        activeInputElement = target;
+        updateBadgePosition();
+        showToast('✨ Prompt injected!', previous ? () => setInputText(target, previous) : null);
+        sendResponse({ success: true });
         return;
       }
-      const previous = getInputText(target);
-      setInputText(target, message.text || '');
-      activeInputElement = target;
-      updateBadgePosition();
-      showToast('✨ Prompt injected!', previous ? () => setInputText(target, previous) : null);
-      sendResponse({ success: true });
-      return;
-    }
 
-    if (message.type === 'SCAN_GITHUB_PAGE') {
-      if (!window.location.hostname.includes('github.com')) {
-        sendResponse({ success: false, error: 'Active tab is not GitHub.' });
+      if (message.type === 'SCAN_GITHUB_PAGE') {
+        if (!window.location.hostname.includes('github.com')) {
+          sendResponse({ success: false, error: 'Active tab is not GitHub.' });
+          return;
+        }
+        sendResponse({ success: true, data: scanGitHubDOM() });
         return;
       }
-      sendResponse({ success: true, data: scanGitHubDOM() });
-      return;
-    }
-  });
+    });
+  }
 
   // Intercept pastes: auto-scrub secrets (any length) and/or auto-condense large pastes (> 1500 chars)
   document.addEventListener('paste', (e) => {
