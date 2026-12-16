@@ -39,6 +39,18 @@
 
     <!-- Tab 1: Working Memory (Prompt Studio) -->
     <section class="tab-pane active" id="tab-working">
+      <div class="vault-bar" style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:8px;">
+        <div style="display:flex;align-items:center;gap:6px;flex:1;">
+          <select id="vaultSelect" style="flex:1;padding:4px 8px;border-radius:6px;background:#0f172a;color:#e2e8f0;border:1px solid #334155;font-size:11px;">
+            <option value="default">Default Vault (Free)</option>
+          </select>
+          <button class="btn btn-secondary" id="btnNewVault" style="padding:4px 8px;font-size:10px;" title="Pro: Create Context Vault">+ Vault</button>
+          <button class="btn btn-secondary" id="btnRenameVault" style="padding:4px 6px;font-size:10px;" title="Pro: Rename Vault">✏️</button>
+          <button class="btn btn-secondary" id="btnDeleteVault" style="padding:4px 6px;font-size:10px;" title="Pro: Delete Vault">🗑️</button>
+        </div>
+        <span class="badge" id="proStatusPill" style="font-size:10px;padding:3px 7px;border-radius:999px;background:#1e293b;color:#94a3b8;">FREE</span>
+      </div>
+
       <div class="input-section">
         <div class="section-header">
           <span class="label">Input Raw Code, JSON, or Stack Trace:</span>
@@ -54,6 +66,8 @@
         <button class="btn btn-secondary" id="btnStrip">🧹 Strip Comments</button>
         <button class="btn btn-secondary" id="btnTrace">📉 Stack Trace</button>
         <button class="btn btn-secondary" id="btnScrubSecrets">🔒 Scrub Secrets</button>
+        <button class="btn btn-secondary" id="btnSpotlight" title="Wrap untrusted web/repo text in boundary tags">🛡️ Spotlight Untrusted</button>
+        <button class="btn btn-secondary" id="btnEnhancePrompt" title="Enhance draft with active directives (Gemini Nano or local template)">✨ Enhance Prompt</button>
         <button class="btn btn-secondary" id="btnNanoSummarize" title="Uses Chrome Built-in Gemini Nano when available">✨ Nano Summarize</button>
       </div>
 
@@ -69,6 +83,37 @@
           <button class="btn btn-secondary" id="btnInjectActive">🚀 Inject into Active Chat</button>
         </div>
       </div>
+
+      <!-- Pro Controls: Custom Rules, Reversible Mask & Restore, Portable Snapshots -->
+      <div class="directive-card" style="padding:10px;gap:6px;margin-top:8px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+          <span class="directive-title" style="font-size:11px;">💎 Pro: Custom Rules &amp; Reversible Vault</span>
+        </div>
+        <div style="display:flex;gap:6px;align-items:center;">
+          <select id="aggressivenessSelect" style="padding:4px 6px;border-radius:6px;background:#0f172a;color:#e2e8f0;border:1px solid #334155;font-size:10px;">
+            <option value="balanced">Balanced</option>
+            <option value="conservative">Conservative</option>
+            <option value="aggressive">Aggressive</option>
+          </select>
+          <input type="text" id="preservePatternsInput" placeholder="Never-trim regexes (comma-sep)" style="flex:1;padding:4px 6px;border-radius:6px;background:#0f172a;color:#e2e8f0;border:1px solid #334155;font-size:10px;">
+          <button class="btn btn-secondary" id="btnApplyCustomRules" style="padding:4px 8px;font-size:10px;">Apply</button>
+        </div>
+        <div style="display:flex;gap:6px;align-items:center;">
+          <input type="text" id="customMaskTerms" placeholder="Custom mask terms (e.g. AcmeCorp, ProjectX)" style="flex:1;padding:4px 6px;border-radius:6px;background:#0f172a;color:#e2e8f0;border:1px solid #334155;font-size:10px;">
+          <button class="btn btn-secondary" id="btnMaskInput" style="padding:4px 8px;font-size:10px;">🎭 Mask</button>
+          <button class="btn btn-secondary" id="btnRestoreOutput" style="padding:4px 8px;font-size:10px;">🔓 Restore</button>
+          <button class="btn btn-secondary" id="btnWipeVault" style="padding:4px 8px;font-size:10px;" title="Clear local mask map">🧹</button>
+        </div>
+        <div id="vaultStatus" style="font-size:10px;color:#94a3b8;"></div>
+        <div style="display:flex;gap:6px;align-items:center;">
+          <button class="btn btn-secondary" id="btnExportSnapshotMd" style="flex:1;padding:4px 6px;font-size:10px;">📦 Export .md</button>
+          <button class="btn btn-secondary" id="btnExportSnapshotJson" style="flex:1;padding:4px 6px;font-size:10px;">📦 Export .json</button>
+          <label class="btn btn-secondary" style="flex:1;padding:4px 6px;font-size:10px;cursor:pointer;text-align:center;">
+            📥 Import
+            <input type="file" id="fileImportSnapshot" accept=".json,.md" style="display:none;">
+          </label>
+        </div>
+      </div>
     </section>
 
     <!-- Tab 2: Persistent Directives -->
@@ -81,6 +126,7 @@
         <button class="btn btn-secondary btn-preset" data-preset="code_review" style="flex:1; font-size: 10px;">+ Code Review</button>
         <button class="btn btn-secondary btn-preset" data-preset="debug_mode" style="flex:1; font-size: 10px;">+ Debug Mode</button>
         <button class="btn btn-secondary btn-preset" data-preset="arch_audit" style="flex:1; font-size: 10px;">+ Architecture Audit</button>
+        <button class="btn btn-secondary btn-preset" data-preset="safe_local_agent" style="flex:1; font-size: 10px;">+ Safe Local Agent</button>
       </div>
       
       <div class="directives-list" id="directivesList">
@@ -133,6 +179,17 @@
           </label>
         </div>
         <div id="backupStatus" style="font-size: 11px; margin-top: 4px;"></div>
+      </div>
+
+      <div class="directive-card" style="padding: 12px; gap: 8px; border-color: #38bdf844;">
+        <span class="directive-title" style="color: #38bdf8;">💎 Sovereign Pro License (100% Offline Ed25519)</span>
+        <p class="directive-body">Unlock Multi-Context Vaults, Custom Never-Trim Rules, Reversible Mask &amp; Restore, and Portable Snapshots. <a href="https://jesseinthelab-7cdae.web.app/" target="_blank" rel="noopener" style="color:#38bdf8;">Get a Pro Key →</a></p>
+        <input type="text" id="licenseKeyInput" placeholder="JITL-PRO-..." style="width:100%;padding:6px 8px;border-radius:6px;background:#0f172a;color:#e2e8f0;border:1px solid #334155;font-size:11px;">
+        <div style="display: flex; gap: 8px; margin-top: 4px;">
+          <button class="btn btn-primary" id="btnActivateLicense" style="flex:1;">Activate Key</button>
+          <button class="btn btn-secondary" id="btnDeactivateLicense" style="flex:1;">Deactivate</button>
+        </div>
+        <div id="licenseStatus" style="font-size: 11px; margin-top: 2px; color: #94a3b8;">Free Tier Active</div>
       </div>
 
       <div class="directive-card" style="padding: 12px; gap: 8px;">

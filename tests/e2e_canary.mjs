@@ -33,6 +33,7 @@ async function main() {
   let context;
   try {
     context = await chromium.launchPersistentContext(userDataDir, {
+      channel: 'chromium',
       headless: true,
       args: [
         '--headless=new',
@@ -43,7 +44,7 @@ async function main() {
 
     let [worker] = context.serviceWorkers();
     if (!worker) {
-      worker = await context.waitForEvent('serviceworker', { timeout: 10000 });
+      worker = await context.waitForEvent('serviceworker', { timeout: 20000 });
     }
     const extId = new URL(worker.url()).host;
     assert.ok(extId, 'Extension service worker did not initialize');

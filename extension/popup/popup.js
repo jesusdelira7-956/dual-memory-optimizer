@@ -5,6 +5,9 @@
  */
 
 import { TokenCondenser } from '../lib/token_condenser.js';
+import { LicenseGate } from '../lib/license_gate.js';
+
+const popTierBadge = document.getElementById('popTierBadge');
 
 const popTokens = document.getElementById('popTokens');
 const popDollars = document.getElementById('popDollars');
@@ -13,8 +16,16 @@ const btnOptimizeBrowserRAM = document.getElementById('btnOptimizeBrowserRAM');
 const btnCondenseClipboard = document.getElementById('btnCondenseClipboard');
 const chkFloating = document.getElementById('chkFloating');
 const chkAutoCondense = document.getElementById('chkAutoCondense');
+const chkAutoScrubSecrets = document.getElementById('chkAutoScrubSecrets');
 
-// Load stored settings and stats
+// Load stored settings, stats, and license tier
+LicenseGate.getStatus('dmo').then((st) => {
+  if (!popTierBadge) return;
+  popTierBadge.textContent = st.valid ? '💎 PRO' : 'FREE';
+  popTierBadge.style.background = st.valid ? '#065f46' : '#1e293b';
+  popTierBadge.style.color = st.valid ? '#34d399' : '#94a3b8';
+});
+
 chrome.storage.local.get(['stats', 'settings'], (data) => {
   const stats = data.stats || { totalTokensSaved: 0, estimatedDollarsSaved: 0 };
   const settings = data.settings || { floatingButtonEnabled: true, autoCondenseOnPaste: false };
@@ -24,6 +35,7 @@ chrome.storage.local.get(['stats', 'settings'], (data) => {
 
   chkFloating.checked = settings.floatingButtonEnabled !== false;
   chkAutoCondense.checked = !!settings.autoCondenseOnPaste;
+  if (chkAutoScrubSecrets) chkAutoScrubSecrets.checked = settings.autoScrubSecretsOnPaste !== false;
 });
 
 // Update settings on toggle
@@ -42,6 +54,16 @@ chkAutoCondense.addEventListener('change', () => {
     chrome.storage.local.set({ settings: s });
   });
 });
+
+if (chkAutoScrubSecrets) {
+  chkAutoScrubSecrets.addEventListener('change', () => {
+    chrome.storage.local.get(['settings'], (data) => {
+      const s = data.settings || {};
+      s.autoScrubSecretsOnPaste = chkAutoScrubSecrets.checked;
+      chrome.storage.local.set({ settings: s });
+    });
+  });
+}
 
 // Open Side Panel
 btnOpenSidepanel.addEventListener('click', async () => {

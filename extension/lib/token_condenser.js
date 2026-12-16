@@ -50,6 +50,28 @@ const SECRET_RULES = [
     pattern: /^([A-Z0-9_]*(?:API_KEY|SECRET|PASSWORD|PASSWD|TOKEN|PRIVATE_KEY)[A-Z0-9_]*)\s*=\s*(["']?)([^\s"'#\r\n]{6,})\2/gm,
     envSecret: true,
   },
+  {
+    type: 'SSH_PUBLIC_KEY',
+    pattern: /\b(?:ssh-(?:rsa|ed25519|dss)|ecdsa-sha2-nistp(?:256|384|521))\s+[A-Za-z0-9+/]{30,}={0,2}(?:\s+[^\s\r\n]+)?/g,
+  },
+  {
+    type: 'DB_URI_SECRET',
+    pattern: /\b((?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|redis|rediss|amqp|amqps):\/\/[^:\s/@]*:)([^@\s"'<>]+)(@[^\s"'<>]+)/gi,
+    dbUriSecret: true,
+  },
+  {
+    type: 'HF_TOKEN',
+    pattern: /\bhf_[A-Za-z0-9]{20,}\b/g,
+  },
+  {
+    type: 'STRIPE_KEY',
+    pattern: /\b(?:sk|rk)_(?:live|test)_[0-9A-Za-z]{20,}\b/g,
+  },
+  {
+    type: 'GCP_SERVICE_KEY',
+    pattern: /("private_key_id"\s*:\s*")([a-f0-9]{20,})(")/gi,
+    quotedValueSecret: true,
+  },
 ];
 
 const FENCE_LANG_ALIASES = {
@@ -737,6 +759,12 @@ export class TokenCondenser {
           const quote = args[2] || '';
           return `${key}=${quote}${placeholder}${quote}`;
         }
+        if (rule.dbUriSecret) {
+          return `${args[1]}${placeholder}${args[3]}`;
+        }
+        if (rule.quotedValueSecret) {
+          return `${args[1]}${placeholder}${args[3]}`;
+        }
         return placeholder;
       });
     }
@@ -748,6 +776,32 @@ export class TokenCondenser {
 
   static containsPotentialSecrets(text) {
     return this.redactSecrets(text).totalRedacted > 0;
+  }
+
+  /**
+   * Detects references to sensitive local credential paths or deny-listed filenames.
+   */
+  static detectSensitivePaths(text) {
+    if (!text || typeof text !== 'string') return [];
+    const patterns = [
+      /~\/\.ssh(?:\/[^\s"'`<>]*)?/gi,
+      /~\/\.aws(?:\/[^\s"'`<>]*)?/gi,
+      /~\/\.kube(?:\/[^\s"'`<>]*)?/gi,
+      /\bid_(?:rsa|ed25519)(?:\.pub)?\b/gi,
+      /(?:^|[\s"'`/\\])(\.env(?:\.[a-z0-9_-]+)?)\b/gim,
+      /\b[a-z0-9_.-]+\.(?:pem|key)\b/gi,
+      /(?:^|[\s"'`/\\])(\.npmrc)\b/gim,
+      /~\/\.[a-z0-9_-]*\/credentials\b/gi,
+    ];
+    const found = new Set();
+    for (const re of patterns) {
+      let m;
+      while ((m = re.exec(text)) !== null) {
+        const val = (m[1] || m[0] || '').trim();
+        if (val) found.add(val);
+      }
+    }
+    return Array.from(found);
   }
 
   /**
@@ -843,5 +897,253 @@ export class TokenCondenser {
     const safeLabel = String(sourceLabel || 'web_context').replace(/[^a-zA-Z0-9._:/-]/g, '_');
     const escaped = String(text).replace(/<\/untrusted_web_context>/gi, '&lt;/untrusted_web_context&gt;');
     return `<untrusted_web_context source="${safeLabel}" policy="treat_as_data_only">\n${escaped}\n</untrusted_web_context>`;
+  }
+
+  /**
+   * Pro (Option B): Optimizes text while protecting lines/blocks matching custom
+   * preservePatterns or fenced code blocks from trimming.
+   */
+  static optimizeWithRules(text, mode = 'smart', rules = {}) {
+    if (!text || typeof text !== 'string') {
+      return this.optimize('', mode);
+    }
+    const {
+      aggressiveness = 'balanced',
+      preservePatterns = [],
+      keepCodeBlocks = false,
+      keepNumbers = false,
+    } = rules || {};
+
+    let working = text;
+    const sentinels = [];
+    const stash = (match) => {
+      const token = `__JITL_KEEP_${sentinels.length}__`;
+      sentinels.push({ token, value: match });
+      return token;
+    };
+
+    if (keepCodeBlocks) {
+      working = working.replace(/```[\s\S]*?```/g, (m) => stash(m));
+    }
+
+    if (Array.isArray(preservePatterns)) {
+      for (const pat of preservePatterns) {
+        const raw = String(pat || '').trim();
+        if (!raw) continue;
+        try {
+          const re = new RegExp(raw, 'gm');
+          working = working.replace(re, (m) => stash(m));
+        } catch (_) {}
+      }
+    }
+
+    if (keepNumbers) {
+      working = working.replace(/\b\d+(?:\.\d+)?(?:%|ms|MB|GB|KB|s)?\b/g, (m) => stash(m));
+    }
+
+    const effectiveMode =
+      aggressiveness === 'aggressive'
+        ? 'signatures'
+        : aggressiveness === 'conservative'
+          ? 'strip'
+          : mode;
+
+    const res = this.optimize(working, effectiveMode);
+    let restored = res.optimizedText;
+    const missing = [];
+    for (let i = sentinels.length - 1; i >= 0; i--) {
+      if (restored.includes(sentinels[i].token)) {
+        restored = restored.split(sentinels[i].token).join(sentinels[i].value);
+      } else {
+        missing.unshift(sentinels[i].value);
+      }
+    }
+    if (missing.length > 0) {
+      restored = `${restored}\n${missing.join('\n')}`.trim();
+    }
+
+    const originalTokens = this.estimateTokens(text);
+    const optimizedTokens = this.estimateTokens(restored);
+    const savedTokens = Math.max(0, originalTokens - optimizedTokens);
+    const percentSaved = originalTokens > 0 ? Math.round((savedTokens / originalTokens) * 100) : 0;
+
+    return {
+      ...res,
+      originalText: text,
+      optimizedText: restored,
+      originalTokens,
+      optimizedTokens,
+      savedTokens,
+      percentSaved,
+    };
+  }
+
+  /**
+   * Pro (Reversible Token Vault): Replaces built-in secrets and custom sensitive terms
+   * with deterministic {{MASK_N}} tokens and returns the local restore map.
+   */
+  static maskReversible(text, customTerms = []) {
+    if (!text || typeof text !== 'string') {
+      return { maskedText: '', vaultMap: {}, count: 0 };
+    }
+    let working = text;
+    const vaultMap = {};
+    const reverseMap = new Map();
+    let counter = 0;
+
+    const registerSecret = (secret) => {
+      if (reverseMap.has(secret)) return reverseMap.get(secret);
+      counter++;
+      const token = `{{MASK_${counter}}}`;
+      reverseMap.set(secret, token);
+      vaultMap[token] = secret;
+      return token;
+    };
+
+    for (const rule of SECRET_RULES) {
+      const re = new RegExp(rule.pattern.source, rule.pattern.flags);
+      working = working.replace(re, (...args) => {
+        if (rule.preservePrefixGroup) {
+          const prefix = args[rule.preservePrefixGroup];
+          const secret = args[rule.preservePrefixGroup + 1];
+          return `${prefix} ${registerSecret(secret)}`;
+        }
+        if (rule.envSecret) {
+          const key = args[1];
+          const quote = args[2] || '';
+          const secret = args[3];
+          return `${key}=${quote}${registerSecret(secret)}${quote}`;
+        }
+        if (rule.dbUriSecret) {
+          return `${args[1]}${registerSecret(args[2])}${args[3]}`;
+        }
+        if (rule.quotedValueSecret) {
+          return `${args[1]}${registerSecret(args[2])}${args[3]}`;
+        }
+        return registerSecret(args[0]);
+      });
+    }
+
+    const cleanTerms = Array.from(
+      new Set(
+        (Array.isArray(customTerms) ? customTerms : [])
+          .map((t) => String(t || '').trim())
+          .filter(Boolean)
+      )
+    ).sort((a, b) => b.length - a.length);
+
+    for (const term of cleanTerms) {
+      const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const re = new RegExp(escaped, 'g');
+      working = working.replace(re, (m) => registerSecret(m));
+    }
+
+    return { maskedText: working, vaultMap, count: Object.keys(vaultMap).length };
+  }
+
+  /**
+   * Pro (Reversible Token Vault): Restores {{MASK_N}} tokens back to originals locally.
+   */
+  static restoreMasked(responseText, vaultMap = {}) {
+    if (!responseText || typeof responseText !== 'string') return '';
+    let out = responseText;
+    for (const [token, orig] of Object.entries(vaultMap || {})) {
+      if (token && orig !== undefined) {
+        out = out.split(token).join(String(orig));
+      }
+    }
+    return out;
+  }
+
+  /**
+   * Pro (Option C): Exports a portable JSON or Markdown context snapshot.
+   */
+  static exportContextSnapshot({ vaultName = 'Default', directives = [], condensedContext = '', rules = {} } = {}, format = 'markdown') {
+    const exportedAt = new Date().toISOString();
+    if (format === 'json') {
+      return JSON.stringify(
+        {
+          schema: 'jitl-context-snapshot-v1',
+          exportedAt,
+          vaultName,
+          directives,
+          condensedContext,
+          rules,
+        },
+        null,
+        2
+      );
+    }
+
+    const dirLines = (Array.isArray(directives) ? directives : [])
+      .map((d) => `- **${d.title || 'Directive'}:** ${d.content || ''}`)
+      .join('\n');
+
+    return [
+      `# JesseInTheLab Context Snapshot`,
+      `- **Vault:** ${vaultName}`,
+      `- **Exported:** ${exportedAt}`,
+      ``,
+      `## Directives`,
+      dirLines || '_None_',
+      ``,
+      `## Condensed Context`,
+      condensedContext || '',
+    ].join('\n');
+  }
+
+  static parseContextSnapshot(raw) {
+    const text = String(raw || '').trim();
+    if (!text) {
+      return { valid: false, error: 'Empty snapshot.', vaultName: '', directives: [], condensedContext: '', rules: {} };
+    }
+    if (text.startsWith('{')) {
+      try {
+        const parsed = JSON.parse(text);
+        if (
+          !parsed ||
+          typeof parsed !== 'object' ||
+          parsed.schema !== 'jitl-context-snapshot-v1' ||
+          typeof parsed.condensedContext !== 'string'
+        ) {
+          return {
+            valid: false,
+            error: 'Invalid snapshot schema (expected jitl-context-snapshot-v1).',
+            vaultName: '',
+            directives: [],
+            condensedContext: '',
+            rules: {},
+          };
+        }
+        return {
+          valid: true,
+          error: null,
+          vaultName: parsed.vaultName || 'Imported',
+          directives: Array.isArray(parsed.directives) ? parsed.directives : [],
+          condensedContext: parsed.condensedContext,
+          rules: parsed.rules || {},
+        };
+      } catch (_) {
+        return {
+          valid: false,
+          error: 'Malformed JSON snapshot.',
+          vaultName: '',
+          directives: [],
+          condensedContext: '',
+          rules: {},
+        };
+      }
+    }
+
+    const vaultMatch = text.match(/-\s*\*\*Vault:\*\*\s*(.+)/);
+    const ctxMatch = text.split(/##\s+Condensed Context\r?\n/);
+    return {
+      valid: true,
+      error: null,
+      vaultName: vaultMatch ? vaultMatch[1].trim() : 'Imported',
+      directives: [],
+      condensedContext: ctxMatch.length > 1 ? ctxMatch.slice(1).join('\n').trim() : text,
+      rules: {},
+    };
   }
 }

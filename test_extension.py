@@ -53,6 +53,7 @@ def test_frontend_assets():
         "background.js",
         "lib/token_condenser.js",
         "lib/builtin_ai.js",
+        "lib/license_gate.js",
         "content/content_injector.js",
         "content/content.css",
         "popup/popup.html",

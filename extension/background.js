@@ -16,6 +16,7 @@ const DEFAULT_STORAGE = {
   settings: {
     floatingButtonEnabled: true,
     autoCondenseOnPaste: false,
+    autoScrubSecretsOnPaste: true,
     defaultMode: 'signatures', // 'smart' | 'signatures' | 'strip'
   },
   persistentDirectives: [

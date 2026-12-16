@@ -20,6 +20,7 @@
   let settings = {
     floatingButtonEnabled: true,
     autoCondenseOnPaste: false,
+    autoScrubSecretsOnPaste: true,
     defaultMode: 'smart',
   };
 
@@ -168,7 +169,12 @@
       /\bAIza[0-9A-Za-z_-]{35}\b/.test(text) ||
       /\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/.test(text) ||
       /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/.test(text) ||
-      /^[A-Z0-9_]*(?:API_KEY|SECRET|PASSWORD|PASSWD|TOKEN|PRIVATE_KEY)[A-Z0-9_]*\s*=\s*[^\s#]{6,}/m.test(text)
+      /^[A-Z0-9_]*(?:API_KEY|SECRET|PASSWORD|PASSWD|TOKEN|PRIVATE_KEY)[A-Z0-9_]*\s*=\s*[^\s#]{6,}/m.test(text) ||
+      /\b(?:ssh-(?:rsa|ed25519|dss)|ecdsa-sha2-nistp(?:256|384|521))\s+[A-Za-z0-9+/]{30,}/.test(text) ||
+      /\b(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|redis|rediss|amqp|amqps):\/\/[^:\s/@]*:[^@\s"'<>]+@/i.test(text) ||
+      /\bhf_[A-Za-z0-9]{20,}\b/.test(text) ||
+      /\b(?:sk|rk)_(?:live|test)_[0-9A-Za-z]{20,}\b/.test(text) ||
+      /"private_key_id"\s*:\s*"[a-f0-9]{20,}"/i.test(text)
     );
   }
 
@@ -388,18 +394,58 @@
     }
   });
 
-  // Intercept large pastes (> 1500 chars) when Auto-Condense on Paste is enabled
+  // Intercept pastes: auto-scrub secrets (any length) and/or auto-condense large pastes (> 1500 chars)
   document.addEventListener('paste', (e) => {
-    if (!settings.autoCondenseOnPaste) return;
     const target = matchInputFromNode(e.target);
     if (!target) return;
 
     const pasted = e.clipboardData?.getData('text/plain') || '';
-    if (pasted.length <= 1500) return;
+    if (!pasted) return;
+
+    const shouldScrub = settings.autoScrubSecretsOnPaste !== false && hasSensitiveSecret(pasted);
+    const shouldCondense = Boolean(settings.autoCondenseOnPaste) && pasted.length > 1500;
+    if (!shouldScrub && !shouldCondense) return;
 
     e.preventDefault();
     const existingText = getInputText(target);
     const combinedRaw = existingText ? `${existingText}\n${pasted}` : pasted;
+
+    if (shouldScrub) {
+      chrome.runtime.sendMessage({ type: 'OPTIMIZE_TEXT', text: pasted, mode: 'redact' }, (redactResp) => {
+        const scrubbedText =
+          !chrome.runtime.lastError && redactResp && redactResp.success && redactResp.result
+            ? redactResp.result.optimizedText
+            : pasted;
+        const scrubbedCount = redactResp?.result?.secretsRedacted || 0;
+
+        if (shouldCondense) {
+          chrome.runtime.sendMessage({ type: 'OPTIMIZE_TEXT', text: scrubbedText, mode: 'smart' }, (condResp) => {
+            const finalPart =
+              !chrome.runtime.lastError && condResp && condResp.success && condResp.result && condResp.result.savedTokens > 0
+                ? condResp.result.optimizedText
+                : scrubbedText;
+            const finalText = existingText ? `${existingText}\n${finalPart}` : finalPart;
+            setInputText(target, finalText);
+            const saved = condResp?.result?.savedTokens || 0;
+            const msg = scrubbedCount > 0 && saved > 0
+              ? `🔒 Scrubbed ${scrubbedCount} secret(s) & saved ${saved} tokens`
+              : scrubbedCount > 0
+                ? `🔒 Auto-scrubbed ${scrubbedCount} secret(s) on paste`
+                : `✨ Auto-condensed paste: saved ${saved} tokens`;
+            showToast(msg, () => setInputText(target, combinedRaw));
+            updateBadgePosition();
+          });
+        } else {
+          const finalText = existingText ? `${existingText}\n${scrubbedText}` : scrubbedText;
+          setInputText(target, finalText);
+          if (scrubbedCount > 0) {
+            showToast(`🔒 Auto-scrubbed ${scrubbedCount} secret(s) on paste`, () => setInputText(target, combinedRaw));
+          }
+          updateBadgePosition();
+        }
+      });
+      return;
+    }
 
     chrome.runtime.sendMessage({ type: 'OPTIMIZE_TEXT', text: pasted, mode: 'smart' }, (response) => {
       if (!chrome.runtime.lastError && response && response.success && response.result && response.result.savedTokens > 0) {
@@ -476,12 +522,22 @@
 
   function showSlashMenu(targetEl) {
     closeSlashMenu();
-    chrome.storage.local.get(['projectDirectives', 'savedDirectives'], (data) => {
+    chrome.storage.local.get(['persistentDirectives', 'projectDirectives', 'savedDirectives'], (data) => {
       const items = [];
-      if (data.projectDirectives && String(data.projectDirectives).trim()) {
+      const today = new Date().toISOString().slice(0, 10);
+      if (Array.isArray(data.persistentDirectives)) {
+        data.persistentDirectives
+          .filter((d) => d && d.enabled !== false && d.content && String(d.content).trim())
+          .slice(0, 6)
+          .forEach((d, idx) => {
+            const rendered = String(d.content).trim().replace(/\{\{date\}\}/g, today);
+            items.push({ label: d.title || `Directive #${idx + 1}`, text: rendered });
+          });
+      }
+      if (items.length === 0 && data.projectDirectives && String(data.projectDirectives).trim()) {
         items.push({ label: 'Active Project Directives', text: String(data.projectDirectives).trim() });
       }
-      if (Array.isArray(data.savedDirectives)) {
+      if (items.length === 0 && Array.isArray(data.savedDirectives)) {
         data.savedDirectives.slice(0, 5).forEach((d, idx) => {
           const content = typeof d === 'string' ? d : (d && d.content ? d.content : '');
           const title = (d && d.title) ? d.title : `Directive #${idx + 1}`;
